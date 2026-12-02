@@ -11,6 +11,8 @@ metadata:
 
 ## 接受任务与人工干预
 
+- 用户明确选择阿语或意语系列制作配置时，读取[语种配置与脱敏存储模板](references/language-profiles.md)，再按需读对应语种 SKILL。配置覆盖该系列的语速预算、封面及字幕风格和交付目录，不替代主流程的服务授权与审核；没有选择时保留原默认流程。
+
 - 首次安装或升级到本版时，按[共享知识库接入](references/knowledge-library.md)检查 Git 并执行 `library setup --config <本人配置>`，默认注册内置共享库；用户明确跳过时不下载。已有同仓库副本可用 `--path` 复用，保留本人 paths、账号与其他库，再 `project init/sync` 刷新本项目规则。无需 Smart Library 或新 API。
 - 使用共享库开始新选文任务前执行 `library update`；用户指定离线则用本地版本。更新失败询问是否沿用，未同意不冒充已更新。检索和更新顺序执行，不在审核/生成期间改源。`source`/`source-select` CLI 自动保留命中原文快照；从中取 `source` 对象交审核、hook-copy和译审，不回填 live_file，不把库更新套到历史批准。明确配置已有 SQLite 索引时 `source-select` 保留索引范围，共享库用 `source` 或另选主题。
 
