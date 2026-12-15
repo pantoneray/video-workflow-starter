@@ -52,6 +52,16 @@ def check(config, base_dir=None):
     active = [item for item in report['libraries']['items'] if item['status'] != 'disabled']
     if active:
         report['libraries']['status'] = 'ready' if all(item['status'] == 'ready' for item in active) else 'unavailable'
+    profiles = config.get('speech_profiles') or {}
+    approved_langs = sorted(
+        lang for lang, prof in profiles.items()
+        if isinstance(prof, dict) and prof.get('approved') is True
+    )
+    report['speech_profiles'] = {
+        'status': 'configured' if approved_langs else 'not_configured',
+        'languages': sorted(profiles.keys()),
+        'approved_languages': approved_langs,
+    }
     return report
 
 
@@ -68,6 +78,13 @@ def memory_block(config_path, report):
         for info in report['libraries']['items']:
             ident = info['id']
             lines.extend([f"- {ident} — {info['status']}：`{info['path']}`", ''])
+    lines.extend(['## 已保存语速配置', ''])
+    sp = report.get('speech_profiles') or {}
+    if sp.get('approved_languages'):
+        lines.append('- 已保存且可直接自动沿用的语种：' + ', '.join(f'`{x}`' for x in sp['approved_languages']))
+    else:
+        lines.append('- 暂未保存语种语速；首次使用某目标语种时请提示用户一次性填入并通过 `speech save-profile` 保存。')
+    lines.append('')
     lines.extend(["## 使用规则", "", RULES.read_text(encoding="utf-8").strip(), "", "私密配置文件：`" + str(Path(config_path).expanduser().resolve()) + "`", END])
     return "\n".join(lines)
 

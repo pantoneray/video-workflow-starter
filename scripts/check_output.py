@@ -3,8 +3,29 @@
 import argparse
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
+
+
+def ffmpeg_bin():
+    explicit = os.environ.get("VIDEO_WORKFLOW_FFMPEG")
+    if explicit:
+        return explicit
+    return shutil.which("ffmpeg") or "ffmpeg"
+
+
+def ffprobe_bin():
+    explicit = os.environ.get("VIDEO_WORKFLOW_FFPROBE")
+    if explicit:
+        return explicit
+    ffmpeg_env = os.environ.get("VIDEO_WORKFLOW_FFMPEG")
+    if ffmpeg_env:
+        sibling = Path(ffmpeg_env).expanduser().with_name("ffprobe")
+        if sibling.is_file():
+            return str(sibling)
+    return shutil.which("ffprobe") or "ffprobe"
 
 
 def run(args, timeout=120):
@@ -20,20 +41,34 @@ def sha256(path):
 
 
 def inspect(path):
-    probe = run(["ffprobe", "-v", "error", "-show_entries",
-                 "format=duration,bit_rate:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate",
-                 "-of", "json", str(path)], 30)
+    probe = run(
+        [
+            ffprobe_bin(),
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration,bit_rate:stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames,sample_rate",
+            "-of",
+            "json",
+            str(path),
+        ],
+        30,
+    )
     if probe.returncode:
         raise RuntimeError(probe.stderr.strip() or "ffprobe failed")
     metadata = json.loads(probe.stdout)
-    decode = run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "null", "-"], 3600)
+    decode = run([ffmpeg_bin(), "-v", "error", "-i", str(path), "-f", "null", "-"], 3600)
     video = next((s for s in metadata["streams"] if s["codec_type"] == "video"), None)
     audio = next((s for s in metadata["streams"] if s["codec_type"] == "audio"), None)
-    return {"file": str(path.resolve()), "sha256": sha256(path),
-            "duration_s": float(metadata["format"].get("duration") or 0),
-            "video": video, "audio": audio,
-            "decode": "PASS" if decode.returncode == 0 else "FAIL",
-            "decode_error": decode.stderr[-500:] if decode.returncode else ""}
+    return {
+        "file": str(path.resolve()),
+        "sha256": sha256(path),
+        "duration_s": float(metadata["format"].get("duration") or 0),
+        "video": video,
+        "audio": audio,
+        "decode": "PASS" if decode.returncode == 0 else "FAIL",
+        "decode_error": decode.stderr[-500:] if decode.returncode else "",
+    }
 
 
 def main():

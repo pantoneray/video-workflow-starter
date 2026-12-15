@@ -191,5 +191,77 @@ class HeyGenWebTests(unittest.TestCase):
             self.assertEqual(draft_path.read_bytes(), original_draft)
             self.assertFalse(any("create" in call for call in calls))
 
+    def test_gate_receipt_enforcement_and_idempotent_retry(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            source = base / "source.mp4"
+            source.write_bytes(b"sample-video")
+            text_path = base / "text.txt"
+            text_path.write_text("Hello", encoding="utf-8")
+            preflight = base / "preflight.json"
+            preflight.write_text(
+                json.dumps(
+                    {
+                        "status": "ready_for_review",
+                        "purpose": "estimated_pre_heygen_timeline_not_final_audio_alignment",
+                        "clip_sha256": web.digest(source),
+                        "text_sha256": web.digest(text_path),
+                        "clip_seconds": 30.0,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            bad_vg = base / "bad-visual.json"
+            bad_vg.write_text(json.dumps({"status": "blocked", "items": []}), encoding="utf-8")
+            with patch.object(web, "run_cli", return_value=self.account()):
+                with self.assertRaisesRegex(ValueError, "visual_review_gate"):
+                    web.upload_asset(source, preflight, "editor@example.test", base / "asset.json", visual_gate_receipt=bad_vg)
+
+            good_vg = base / "good-visual.json"
+            good_vg.write_text(
+                json.dumps({"status": "pass", "items": [{"item_id": "1", "status": "pass", "video_sha256": web.digest(source)}]}),
+                encoding="utf-8",
+            )
+            good_sg = base / "good-speech.json"
+            good_sg.write_text(
+                json.dumps({"status": "pass", "items": [{"item_id": "1", "status": "pass", "translation_sha256": sha("Hello")}]}),
+                encoding="utf-8",
+            )
+            web.validate_gate_receipts(file_path=source, text_path=text_path, visual_gate_receipt=good_vg, speech_gate_receipt=good_sg)
+
+            # Idempotent recovery reuses the exact same idempotency_key up to 2 retries
+            intent_path = base / "intent.json"
+            intent_path.write_text(
+                json.dumps({"status": "submitted_outcome_unknown", "idempotency_key": "fixed-key-123"}),
+                encoding="utf-8",
+            )
+            seen = []
+
+            def flaky_cli(args, timeout=180):
+                seen.append(list(args))
+                if len(seen) == 1:
+                    raise TimeoutError("transient timeout")
+                return {"data": {"proofread_ids": ["proof-ok"]}}
+
+            rec = web.recover_idempotent_cli(
+                intent_path,
+                ["video-translate", "proofreads", "create", "-d", "payload.json"],
+                max_retries=2,
+                runner=flaky_cli,
+            )
+            self.assertEqual(rec["idempotency_key"], "fixed-key-123")
+            self.assertEqual(rec["recovery_attempts"], 2)
+            for call in seen:
+                self.assertEqual(call[call.index("--idempotency-key") + 1], "fixed-key-123")
+
+            # Existing remote check avoids extra retry call
+            remote_rec = web.recover_idempotent_cli(
+                intent_path,
+                ["video-translate", "proofreads", "create"],
+                existing_check=lambda intent: {"proofread_id": "already-created"},
+                runner=lambda *a, **k: self.fail("should not invoke CLI when remote exists"),
+            )
+            self.assertTrue(remote_rec["recovered_from_remote"])
+
 
 if __name__ == "__main__": unittest.main()

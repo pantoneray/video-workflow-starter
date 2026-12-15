@@ -1,29 +1,56 @@
-# 回译提供方与配置状态
+# 译审模式与提供方选择指南
 
-Google Translate 为盲回译首选，Gemini 做独立校对。适配代码已随包提供并通过离线测试，维护方已有首轮真实接口测试记录；每位使用者仍需配置本人账户并验证语料效果，不影响其他已验证功能交付。缺少 Google 配置时，由 Codex 引导补配并保留已有任务和结果；用户也可先继续其他独立步骤。只有用户明确同意本次临时使用 Gemini 回译，才执行并标明实际提供方，不自动改默认配置。
+本工作流支持按实际成本、安装便利度与质量要求灵活选择译审模式：**Gemini 独立二校与 Google Translate 盲回译均为可选配置，不再作为强制安装门槛**。无论选择哪种组合，版本文件与审稿包都会如实标注实际使用的提供方，绝不以单模型自检冒充第三方独立复核。
 
-## 将来启用时配置
+---
 
-在包外项目的模型配置中设置 `backtranslation_provider: "google_translate"`、`backtranslation_model: "nmt"`，参考包内 `config/models.example.json`。保留本人 Gemini 的初译/独立校对模型设置。Google 密钥只通过本机安全渠道设置环境变量 `GOOGLE_TRANSLATE_API_KEY`，不写进 JSON、命令参数、聊天或仓库。
+## 三种可用模式对比
 
-当前仅支持 API key，未实现 ADC/OAuth。Cloud Translation 项目、API 权限、计费和真实语料验收由使用者后续配置；不要求为了使用切片、本地检索、字幕或既有已审成片先配置回译。官方设置参考：[Cloud Translation](https://docs.cloud.google.com/translate/docs/setup)。本包不承诺免费额度。
+| 模式 | 所需外部密钥 | 工作方式 | 适用场景 |
+| --- | --- | --- | --- |
+| **1. 轻量纯本地起草（`--no-gemini --skip-backtranslation`）** | 无（零额外 API 密钥） | 由 Codex（或人工译者）起草，脚本执行括号解释等结构自检，配合人工母语审核 | 想最快跑通流程、零外部模型/API 安装成本、已有人工母语把关 |
+| **2. 轻量＋盲回译（`--no-gemini --use-google-backtranslation`）** | 仅 `GOOGLE_TRANSLATE_API_KEY` | Codex 起草 + Google Cloud Translation NMT 仅接收目标语做盲回译，零原文泄露 | 不想配置 Gemini，但希望借助客观盲回译快速排查漏译/误义 |
+| **3. 标准双模型复核（默认推荐高敏感内容）** | `GEMINI_API_KEY`（＋ `GOOGLE_TRANSLATE_API_KEY` 或经同意临时 Gemini 回译） | 先由 Codex/初译模型起草；Gemini **仅看原文**独立翻译，再结合盲回译对照核查漏译、增译、术语与语气 | 对教义/专业准确性要求高、需要第三方独立模型交叉验证 |
 
-`review create/revise` 检测到缺 key 或旧配置时返回 `needs_backtranslation_choice`，不调用模型、不覆盖现有结果。这不是完成译审：Codex 应引导用户选择补配、先继续其他步骤或本次临时 Gemini。配置就绪后仍需单独授权真实试验，不把本地测试当云服务验收。
+---
 
-## 已验证的本地行为
+## 一、免 Gemini 轻量模式用法
 
-只发送目标语正文到回译服务，目标为中文；不附原文、术语或文件路径。Gemini 独立翻译和校对分别记录。保存实际提供方、模型、目标稿哈希、字符数与请求次数；账单字符数及 token 未知时不填造值。
+使用 `--no-gemini` 时不需要配置 `GEMINI_API_KEY` 或填写 `models.json` 中的 Gemini 模型：
 
-明确收到 HTTP 429 时最多三次指数退避；超时或结果未知不自动重发，保留原意图/结果缓存，查清原请求后才考虑显式 `--retry-unknown`。不自动切换供应商。缺配置、错误脱敏、目标语单独发送、缓存和未知结果不重发已做替身测试。
+```bash
+# 方式 A：纯 Codex 起草 + 结构/括号自检（零外部 API）
+python3 workflow.py review create --source source.json --language id-ID \
+  --draft draft.txt --draft-author Codex \
+  --no-gemini --skip-backtranslation --out v1.json
 
-历史 Gemini 回译和旧批准文件不迁移、不改标签；历史 `provider=google` 若指 Gemini，不能重标为 Google Translate。各使用者的账号及实际语料效果仍须分别验证。
+# 方式 B：Codex 起草 + Google Translate 盲回译
+python3 workflow.py review create --source source.json --language id-ID \
+  --draft draft.txt --draft-author Codex \
+  --no-gemini --use-google-backtranslation --confirm-external --out v1.json
+```
 
-## 维护方首轮通路记录（2026-11-17）
+- 轻量模式生成的文件明确标记 `review_mode: "lightweight_no_gemini"`；
+- 口播文本若包含 `()` 或 `（）` 括号解释，批准关口会自动拦截并要求改为可直接朗读的自然口语。
 
-维护方交接记录报告：3 条印尼语样本共955字符，官方 NMT 各请求一次成功，缓存重读未新增提供方请求。本打包轮未重复调用该账户，不分发私人原文、项目、密钥或原始回执；实际账单未知。
+---
 
-这只证明维护方该次接口通路，不表示使用者账户已配置、生产已迁移或语义自动通过。对照检查发现概念偏移与程度加重的回译风险；需结合 Gemini 独立校对和人工审核判断，不据回译直接覆盖审定稿。此对照也不冒充新的 Gemini 校对回执。
+## 二、标准模式配置与限流容错
 
-## 本次临时沿用 Gemini
+如果选择启用 Gemini 独立二校和 Google Translate 盲回译：
 
-先询问用户，得到明确同意后，由 Codex 在原 `review create/revise` 指令上添加 `--temporary-gemini-backtranslation --backtranslation-consent "用户本次同意原话或引用"`，并保留 `--confirm-external`。同意仅适用于本次调用，不自动写入默认配置，不自动从历史批准推断。使用旧配置的回译模型；其为 nmt 或缺省时用配置中的 review_model。只发送目标稿，不附原文与术语。审核版本记录实际 provider=gemini、模型和同意来源，不冒充 Google。若更换回译提供方使缓存不匹配，使用新输出文件/目录保留旧结果，不能覆盖或盲重发未知请求。
+1. **环境变量（密钥留在本机，严禁写入配置文件或聊天）**：
+   - `GEMINI_API_KEY`：Google Gemini API Key
+   - `GOOGLE_TRANSLATE_API_KEY`：Google Cloud Translation Basic API Key（官方说明见 [Cloud Translation](https://docs.cloud.google.com/translate/docs/setup)）
+2. **模型配置文件（`models.json`）**：参考 `config/models.example.json`，填写 `translation_model`、`review_model` 及可选 `fallback_models`：
+   - 阶段级磁盘缓存（`*.intent.json` / `*.result.json`）：每条成功响应自动落盘保存，任务中断续跑时直接复用已成功缓存，**零重复计费**；
+   - 限流自动降级：遇到 HTTP `429`（单日/分钟配额受限）或 `503` 时，若配置了 `fallback_models` 列表则按序切换备选模型，并在结果回执中如实记录 `actual_model`。
+3. **缺少 Google 回译配置时**：`review create/revise` 会返回 `needs_backtranslation_choice`，保留已有任务不覆盖。可选择：补配 Google 密钥、改用 `--no-gemini --skip-backtranslation`、或经本人明确同意后添加 `--temporary-gemini-backtranslation --backtranslation-consent "<本次同意原话>"` 临时使用 Gemini 回译。
+
+---
+
+## 三、盲回译隔离与审定原则
+
+- **盲回译仅接收目标语正文**：绝不向盲回译服务发送中文原文、术语表或本机路径；
+- **盲回译只是核对线索**：不同语言间可能存在词义偏差，应结合上下文与实际语感判断，不能仅凭回译字面直接否决或覆盖审定稿；
+- **未知状态不盲目重发**：超时或网络结果未知时先查核，再显式传 `--retry-unknown` 恢复。

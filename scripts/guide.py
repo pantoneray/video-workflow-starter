@@ -25,14 +25,14 @@ GUIDANCE = {
                "next": "共享知识库先用 library update 检查更新（失败询问是否沿用本地），再用 workflow.py source 在指定主题和语料范围生成带出处候选；核对原文、上下文、章节与断章风险。",
                "human": "选文须人工确认；深入法义须专业审核。"},
     "clips": {"needs": "已配置的视频素材目录与本机 FFmpeg；可与选文同时进行",
-              "next": "用 workflow.py scan 或 scan-long 默认扫描全视频，运行 scan review 连续检查候选及特殊手势/低头，scan choose 一次选多条不重叠候选，再运行 slice 和 qc；切片写新目录。",
-              "human": "初期亲自播放检查起止、动作、卡顿与跳切。"},
-    "translation": {"needs": "已核对的原文出处、目标语种、模型配置；Google Translate 盲回译凭据与 GEMINI_API_KEY 独立校对分别配置",
-                    "next": "用 workflow.py review create/revise 并传 --project-config <本人配置>，只取当前原文命中的目标语术语，分别做初译、独立翻译、盲回译、对照复核；生成审稿包并由实际审核人逐版决定。返修需重新传配置。",
-                    "human": "模型调用会发出原文或译稿；人工批准须绑定当前整版。"},
-    "heygen": {"needs": "已批准目标文案、匹配切片、用户确认的参考语速 profile（直接提供、平均值估算或音频测算）、HeyGen CLI OAuth 本人账号",
-               "next": "先做 speech 预检，再上传视频并创建 Proofread 草稿；上传批准 Output SRT，网页试听校对，另行批准最终生成和下载。命令见 INTEGRATIONS.md。",
-               "human": "上传前本人核对账号、模式、时长与费用；创建和生成各需单次授权，网页审核本人完成。"},
+              "next": "用 workflow.py scan 或 scan-long 默认扫描全视频，运行 scan review / 全帧视频复核（visual-gate）连续检查动作与起止，scan choose 一次选多条不重叠候选，再运行 slice 和 qc；保留切片原画幅与原画质。",
+              "human": "初期亲自播放检查起止、动作、卡顿与跳切；连续审核不得用 5 帧或 3fps 抽帧代替。"},
+    "translation": {"needs": "已核对的原文出处、目标语种；可选 Google Translate 盲回译与可选 GEMINI_API_KEY 独立二校",
+                    "next": "先做选题前场景匹配与双钩子检查（可选参考 references/channel-operations.md）。标准模式用 workflow.py review create/revise（Gemini 独立二校 + Google 盲回译）；若暂不配置 Gemini，可用 --no-gemini 轻量模式（Codex 起草，可选 Google 盲回译）并诚实标注提供方。推荐优先交付 Notion 一等审核页（本地 HTML 并列可选）。",
+                    "human": "审稿包或 Notion 页逐条审定；通过项与待改项用 classify-next 分支并行推进。"},
+    "heygen": {"needs": "已批准目标文案、通过 visual-gate 的原画幅原画质切片（超 50 MB 用 upload-video 做保持原分辨率与帧数的 <=48 MB 副本）、目标语速配置、HeyGen CLI OAuth 本人账号",
+               "next": "先跑 speech get-profile：新语种主动提示用户一次性填入语速并 save-profile，老语种自动读取并告知用户；再过 speech-gate 与 visual-gate 双强闸门，随后上传视频并创建 Proofread 草稿（若同任务用户已明确指令翻译好即上传且余额充足，可直接创建校对草稿）。",
+               "human": "网页试听并单独确认正式成片生成费用；异常超时用 retry-intent 沿原幂等键恢复（最多 2 次）。"},
     "finish": {"needs": "HeyGen 成片、按实际音频听审的最终 SRT、本机字体与可选品牌素材、Pillow",
                "next": "先运行 post-heygen-qc 和实际音频字幕对齐；正文字幕默认运行 captions 使用内置Skill模板，失败报错不回退；再运行 cover、metadata 与 publication-review。package 是旧基础剪辑入口，不作为默认字幕包装。",
                "human": "播放成片核对语速、口型、字幕、封面及标题简介 tags。"},
@@ -95,6 +95,7 @@ def path_blockers(stage, report):
 
 def plan(config=None, run=None, stage=None, environment_runner=None):
     config_report = None
+    data = None
     if config:
         data = json.loads(Path(config).expanduser().read_text(encoding="utf-8"))
         config_report = {key: item["status"] for key, item in
@@ -112,10 +113,16 @@ def plan(config=None, run=None, stage=None, environment_runner=None):
     for name in selected:
         item = {"stage": name, **GUIDANCE[name], "environment": environment(name, environment_runner)}
         item["path_blockers"] = path_blockers(name, config_report)
-        if name == "translation": item["model_key_configured"] = bool(os.environ.get("GEMINI_API_KEY"))
+        if name == "translation":
+            item["model_key_configured"] = bool(os.environ.get("GEMINI_API_KEY"))
+            item["gemini_optional"] = True
         if name == "heygen":
             item["heygen_api_key_overrides_oauth"] = bool(os.environ.get("HEYGEN_API_KEY"))
             item["account_and_paid_permission"] = "not_checked"
+            saved_profiles = (data or {}).get("speech_profiles") or {}
+            item["saved_speech_profiles"] = sorted(
+                lang for lang, p in saved_profiles.items() if isinstance(p, dict) and p.get("approved") is True
+            )
         if name == "youtube": item["google_account_channel_and_upload_permission"] = "not_checked"
         stages.append(item)
     return {"status": "read_only_guidance", "stages": stages,

@@ -124,6 +124,7 @@ def prepare(args):
     }
     manifest = {
         "purpose": "generation_input_only_not_final_audio_alignment",
+        "warning": "此命令仅合并单段文本并绑定传入时长，不代替 speech_timing_gate 语速校验；禁止直接按画面全长铺满未校准字幕",
         "segment_count": 1,
         "start_ms": 0,
         "end_ms": end,

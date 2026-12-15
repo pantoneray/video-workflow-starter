@@ -49,5 +49,47 @@ class UploadCopyTests(unittest.TestCase):
             self.assertEqual(sha256(source), before)
             self.assertFalse((root / "output.mp4").exists())
 
+    def test_preserves_non_16_9_resolution_and_verifies_ssim(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            source, output = root / "portrait_src.mp4", root / "portrait_upload.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=360x480:rate=24:duration=2",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:sample_rate=48000:duration=2",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-crf",
+                    "12",
+                    "-c:a",
+                    "aac",
+                    "-y",
+                    str(source),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=90,
+            )
+            result = prepare(source, output, max_bytes=350_000, verify_ssim=True)
+            self.assertEqual(result["source_width"], 360)
+            self.assertEqual(result["source_height"], 480)
+            self.assertEqual(result["output_width"], 360)
+            self.assertEqual(result["output_height"], 480)
+            self.assertTrue(result["original_resolution_preserved"])
+            self.assertTrue(result["aspect_ratio_preserved"])
+            self.assertTrue(result["ssim_verified"])
+            self.assertGreaterEqual(result["ssim"], 0.98)
+
 
 if __name__ == "__main__": unittest.main()
