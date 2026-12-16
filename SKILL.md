@@ -81,7 +81,7 @@ metadata:
    - HeyGen 上传视频**必须保持已审切片的原始画幅比例、原始分辨率和原画质**（无论源片是横屏 16:9 还是其他画幅，均禁止误传 9:16 裁剪预览或低清代理）。
    - 若切片超过 CLI 50 MB 简单上传上限，用 `python3 workflow.py upload-video --source <切片> --out <新目录>/upload.mp4 --verify-ssim` 制作 `<=48 MB`、**保持原分辨率与帧率**的 H.264/AAC 上传副本，并核验全帧 SSIM ≥ 0.98。
 4. **按语速合并单段 SRT 并随视频同创草稿（强制双闸门 + 完整选项）**：
-   - 用户审定翻译且已取得一次性语速配置后，运行 `python3 workflow.py speech prepare --text <批准文案.txt> --clip <上传视频.mp4> --profile <语速配置.json> --out <预检目录> --single-cue`，按语速将全文合并为**单段（1 cue）SRT**（`single-cue.srt`，默认起点 `0.4s`，结束时间按语速算出且不得超过视频时长，绝不按画面总长硬铺满），并自动产出 `pause_seconds=0.0` 的 `single-cue-timing-binding.json`（不改写原保存配置中的句间停顿）以直通 `speech-gate`。
+   - 用户审定翻译且已取得一次性语速配置后，运行 `python3 workflow.py speech prepare --text <批准文案.txt> --clip <上传视频.mp4> --profile <语速配置.json> --out <预检目录> --single-cue`，按语速将全文合并为**单段（1 cue）SRT**（`single-cue.srt`，默认起点 `0.4s`，结束时间按语速算出且不得超过视频时长，绝不按画面总长硬铺满），并生成 `pause_seconds=0.0` 的单段语速绑定模板 `single-cue-timing-binding.json`（不改写原保存配置中的句间停顿）；按 [INTEGRATIONS](INTEGRATIONS.md) 补齐 `item_id`、`text_sha256` 与实际授权的 `approval_evidence` 组装为 `<语速绑定.json>` 后送入 `speech-gate`。
    - 通过 `visual-gate` 与 `speech-gate` 后，**先分别上传视频（`upload-asset`）与该单段 SRT（`upload-target-srt`）取得两个 `asset_id`**；
    - 创建草稿（`create-draft`）时，必须按 [Proofread 配置示例](config/heygen-proofread.example.json) 在 `proofread.json` 中同时填写 `"video"` 与 `"srt"` 两个 `asset_id` 及规范建项选项（`mode: "precision"`、`enable_video_stretching: false`、`speaker_num: 1`、`enable_speech_enhancement: false`、`keep_the_same_format: true`），并传入 `--srt-asset-receipt`、`--visual-gate-receipt` 与 `--speech-gate-receipt`——脚本强校验完整文件哈希链与双闸门通过状态，在建项时直接锁定远端为单段结构。
    - 若同一任务中用户**已明确指令“翻译好即可上传 HeyGen”且账号余额充足**，可直接视作本批 Proofread 校对草稿上传授权，不再反复追问；但画面、语速闸门或哈希绑定任一不通过时**必须阻断**。正式成片生成与 YouTube 公开发布仍需单独确认。

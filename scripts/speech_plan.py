@@ -311,7 +311,7 @@ def prepare(text_path, clip_path, profile_path, out, *, single_cue=False, start_
                     "counting_method": method,
                     "duration_tolerance_seconds": tolerance,
                 },
-                "note": "单段模式纯口播窗口不含句间停顿（pause_seconds=0.0），未修改用户原保存语速配置中的 pause_seconds_between_cues。",
+                "note": "单段语速绑定模板（pause_seconds=0.0，不改写用户原保存语速配置中的 pause_seconds_between_cues）；送入 speech-gate --timing 前需包装为顶层 {\"language\": ..., \"items\": [...]} 并补齐 item_id、text_sha256 与来自真实授权的 approval_evidence。",
             }
             write_new(out / "single-cue-timing-binding.json", json.dumps(timing_binding, ensure_ascii=False, indent=2) + "\n")
             result["timing_binding"] = "single-cue-timing-binding.json"

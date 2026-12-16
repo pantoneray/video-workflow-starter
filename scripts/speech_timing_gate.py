@@ -17,6 +17,7 @@ COUNTING_METHODS = {
     "non_whitespace_unicode_including_punctuation": "effective_characters_per_minute",
     "unicode_letters_only": "effective_characters_per_minute",
     "unicode_letters_and_decimal_digits": "effective_characters_per_minute",
+    "unicode_alphanumeric_excluding_spaces_and_punctuation": "effective_characters_per_minute",
 }
 
 
@@ -81,6 +82,8 @@ def units(text, method):
         return sum(x.isalpha() for x in text)
     if method == "unicode_letters_and_decimal_digits":
         return sum(x.isalpha() or x.isdecimal() for x in text)
+    if method == "unicode_alphanumeric_excluding_spaces_and_punctuation":
+        return sum(x.isalnum() for x in text)
     raise TimingError("unsupported_counting_method")
 
 

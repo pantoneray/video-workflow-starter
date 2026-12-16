@@ -28,11 +28,12 @@ API Key 备用路线把 `--operation` 改为 `api_key_proofread_create` 或 `api
    - 先运行 `python3 workflow.py speech get-profile --config <项目/video-config.json> --locale <语种>`：
      - 返回 `needs_initial_rate` 时，**主动提醒用户一次性填入目标语种语速**（可直接提供有效字符/分钟或词/分钟、确认平均值估算，或运行 `speech calibrate` 测算），然后用 `python3 workflow.py speech save-profile --config <项目/video-config.json> --locale <语种> --rate <数值> --unit words_per_minute|effective_characters_per_minute --pause <秒> --tolerance <秒> --basis "<依据说明>"` 写入项目配置；
      - 返回 `loaded_saved_profile` 时，**自动拉取已保存配置并明确告知用户**（“已自动读取你保存的 `<locale>` 语速配置，如需调整随时说明”），无需每批重复询问。
-   - 用 `speech prepare --single-cue` 按语速将审定全文合并为**单段（1 cue）SRT**（`single-cue.srt`，默认起点 `0.4s`，结束时间按语速计算且不超过视频时长），同时产出 `pause_seconds=0.0` 的 `single-cue-timing-binding.json`（保留原保存配置中的句间停顿不变），再运行语速强闸门核验无括号解释且时间窗与语速匹配：
+   - 用 `speech prepare --single-cue` 按语速将审定全文合并为**单段（1 cue）SRT**（`single-cue.srt`，默认起点 `0.4s`，结束时间按语速计算且不超过视频时长），同时产出 `pause_seconds=0.0` 的**单段绑定模板** `single-cue-timing-binding.json`（保留原保存配置中的句间停顿不变）。
+   - 将该模板包装为 `speech-gate --timing` 所需的顶层结构 `{"language": "<语种>", "items": [...]}`，在对应条目中填入 `item_id`、`text_sha256`（等于合并后批准文稿的 UTF-8 SHA256）以及指向实际用户批准记录的 `approval_evidence: {"path": "<rate-approval.json>", "sha256": "<SHA256>"}`（该文件须含 `approved: true`、`source_ref`、`language`、`voice_ref` 与匹配的 `rate_profile`；缺失批准证据时闸门自动拒绝），再运行语速强闸门核验无括号解释且时间窗与语速匹配：
 
 ```bash
 python3 workflow.py speech prepare --text <批准文案.txt> --clip <上传视频.mp4> --profile <语速配置.json> --out <预检目录> --single-cue
-python3 workflow.py speech-gate --copy <批准文稿.json> --timing <语速绑定.json> --language <语种> --phase prepare --receipt <回执目录>/speech-prepare.json
+python3 workflow.py speech-gate --copy <批准文稿.json> --timing <组装后的语速绑定.json> --language <语种> --phase prepare --receipt <回执目录>/speech-prepare.json
 ```
 
 3. **保持切片原画幅与原画质准备上传副本**：

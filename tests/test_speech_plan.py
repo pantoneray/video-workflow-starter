@@ -153,5 +153,78 @@ class SpeechPlanTest(unittest.TestCase):
             up_res = gate.check_gate(copy_path, timing_path, language="en-US", phase="upload", manifest_path=manifest_path)
             self.assertEqual(up_res["status"], "pass")
 
+            # Missing approval_evidence must be rejected by speech_timing_gate
+            no_approval_timing = base / "ok-single/timing-no-approval.json"
+            no_approval_timing.write_text(
+                json.dumps({
+                    "language": "en-US",
+                    "items": [{
+                        "item_id": "item-1",
+                        "text_sha256": text_hash,
+                        "voice_ref": binding_template["voice_ref"],
+                        "srt_path": binding_template["srt_path"],
+                        "srt_sha256": binding_template["srt_sha256"],
+                        "basis": binding_template["basis"],
+                        "rate_profile": binding_template["rate_profile"],
+                        "pause_seconds": binding_template["pause_seconds"],
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            blocked = gate.check_gate(copy_path, no_approval_timing, language="en-US", phase="prepare")
+            self.assertEqual(blocked["status"], "blocked")
+
+            # Calibrated profile (unicode_alphanumeric_excluding_spaces_and_punctuation) also passes single-cue -> gate prepare/upload
+            cal_audio = base / "cal.wav"; cal_audio.write_bytes(b"audio")
+            cal_text = base / "cal.txt"; cal_text.write_text("Hello world.\nHow are you?\n", encoding="utf-8")
+            with patch.object(speech, "duration", return_value=2.0):
+                cal_prof = speech.calibrate(cal_text, cal_audio, 2.0, "en-US", base / "cal-profile.json")
+            cal_prof.update(approved=True, pause_seconds_between_cues=0.5, max_duration_difference_seconds=0.5)
+            (base / "cal-profile.json").write_text(json.dumps(cal_prof), encoding="utf-8")
+            with patch.object(speech, "duration", return_value=2.5):
+                cal_prep = speech.prepare(cal_text, clip, base / "cal-profile.json", base / "cal-single", single_cue=True, start_offset=0.4)
+            self.assertEqual(cal_prep["status"], "ready_for_review")
+            cal_tpl = json.loads((base / "cal-single/single-cue-timing-binding.json").read_text(encoding="utf-8"))
+            self.assertEqual(cal_tpl["rate_profile"]["counting_method"], "unicode_alphanumeric_excluding_spaces_and_punctuation")
+            cal_merged = "Hello world. How are you?"
+            cal_hash = hashlib.sha256(cal_merged.encode("utf-8")).hexdigest()
+            cal_app = base / "cal-single/approval.json"
+            cal_app.write_text(json.dumps({
+                "approved": True,
+                "source_ref": "calibrated-once",
+                "language": "en-US",
+                "voice_ref": cal_tpl["voice_ref"],
+                "rate_profile": cal_tpl["rate_profile"],
+            }), encoding="utf-8")
+            cal_copy = base / "cal-single/copy.json"
+            cal_copy.write_text(json.dumps([{"item_id": "cal-1", "translation": cal_merged, "translation_sha256": cal_hash}]), encoding="utf-8")
+            cal_timing = base / "cal-single/timing.json"
+            cal_timing.write_text(json.dumps({
+                "language": "en-US",
+                "items": [{
+                    "item_id": "cal-1",
+                    "text_sha256": cal_hash,
+                    "voice_ref": cal_tpl["voice_ref"],
+                    "srt_path": cal_tpl["srt_path"],
+                    "srt_sha256": cal_tpl["srt_sha256"],
+                    "basis": cal_tpl["basis"],
+                    "rate_profile": cal_tpl["rate_profile"],
+                    "pause_seconds": cal_tpl["pause_seconds"],
+                    "approval_evidence": {"path": "approval.json", "sha256": speech.sha(cal_app)},
+                }],
+            }), encoding="utf-8")
+            self.assertEqual(gate.check_gate(cal_copy, cal_timing, language="en-US", phase="prepare")["status"], "pass")
+            cal_manifest = base / "cal-single/manifest.json"
+            cal_manifest.write_text(json.dumps({
+                "items": [{
+                    "item_id": "cal-1",
+                    "translation_sha256": cal_hash,
+                    "subtitle": "single-cue.srt",
+                    "subtitle_sha256": cal_tpl["srt_sha256"],
+                    "duration_s": 2.5,
+                }],
+            }), encoding="utf-8")
+            self.assertEqual(gate.check_gate(cal_copy, cal_timing, language="en-US", phase="upload", manifest_path=cal_manifest)["status"], "pass")
+
 
 if __name__ == "__main__": unittest.main()

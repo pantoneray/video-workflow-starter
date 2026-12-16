@@ -409,8 +409,12 @@ class HeyGenWebTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "时间窗"):
                         web.download_srt("proof-single-1", "editor@example.test", base / "rb-time.srt",
                                          approved_srt=single_srt, expect_single_cue=True)
+                with patch.object(web, "remote_srt_bytes", return_value=b"1\n00:00:00,400 --> 00:00:02,400\nOther text\n"):
+                    with self.assertRaisesRegex(ValueError, "正文"):
+                        web.download_srt("proof-single-1", "editor@example.test", base / "rb-text.srt",
+                                         approved_srt=single_srt, expect_single_cue=True)
 
-                # update_target_srt blocks BEFORE writing intent or calling PUT when remote cue count mismatches or fetch fails
+                # update_target_srt blocks BEFORE writing intent or calling PUT when remote cue count mismatches, fetch fails, or parse fails
                 calls_before_update = len(calls)
                 with patch.object(web, "remote_srt_bytes", return_value=two_cue_srt.read_bytes()):
                     with self.assertRaisesRegex(ValueError, "不支持增删或合并段数"):
@@ -424,6 +428,12 @@ class HeyGenWebTests(unittest.TestCase):
                                               base / "srt.json.result.json", base / "upd-net.json",
                                               base / "v1.json", base / "decision.json")
                 self.assertFalse((base / "upd-net.json").exists())
+                with patch.object(web, "remote_srt_bytes", return_value=b"not a valid srt payload"):
+                    with self.assertRaisesRegex(ValueError, "读取或解析远端草稿 SRT 失败"):
+                        web.update_target_srt("proof-single-1", "editor@example.test", single_srt,
+                                              base / "srt.json.result.json", base / "upd-parse.json",
+                                              base / "v1.json", base / "decision.json")
+                self.assertFalse((base / "upd-parse.json").exists())
                 self.assertFalse(any(c[:4] == ["video-translate", "proofreads", "srt", "update"] for c in calls[calls_before_update:]))
 
 

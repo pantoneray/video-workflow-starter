@@ -29,7 +29,7 @@
 **切片上传要求与双强闸门**：
 - 上传给 HeyGen 的视频**必须保持已审切片的原始画幅比例、原始分辨率和原画质**（不限特定横竖比例，严禁误传 9:16 竖屏预览或低清代理）；超 50 MB 时用 `upload-video --verify-ssim` 制作保持原分辨率与帧率的 `<=48 MB` 副本并核验全帧 SSIM ≥ 0.98。
 - 上传资产与创建 Proofread 草稿前，**必须分别通过 `speech-gate`（语速时间码 + 无括号）与 `visual-gate`（实际媒体 SHA256 + 全时长连续审核，拒绝仅 5 帧或 3fps 预筛）**。
-- 审定译稿并读取一次性语速后，使用 `speech prepare --single-cue` 按语速合并为**单段（1 cue）SRT**（默认起点 `0.4s`，自动产出 `pause_seconds=0.0` 的单段绑定而不改原配置），先分别上传视频与该单段 SRT，再在 `create-draft` 时按规范选项（`mode: "precision"`、`enable_video_stretching: false`、`speaker_num: 1`、`enable_speech_enhancement: false`、`keep_the_same_format: true`）同时提交 `"video"` 与 `"srt"` 资产及 `--srt-asset-receipt`、双闸门回执，建项后以 `download-srt --approved-srt ... --expect-single-cue` 独立回读核验；同一任务中用户已明确指令“翻译好即可上传 HeyGen”且余额充足时，可直接创建 Proofread 草稿（质量硬闸门与哈希绑定绝不放宽）；正式成片生成与 YouTube 公开发布仍须单独确认。
+- 审定译稿并读取一次性语速后，使用 `speech prepare --single-cue` 按语速合并为**单段（1 cue）SRT**（默认起点 `0.4s`，产出 `pause_seconds=0.0` 的单段绑定模板而不改原配置，组装顶层 `items` 与实际授权的 `approval_evidence` 后送 `speech-gate`），先分别上传视频与该单段 SRT，再在 `create-draft` 时按规范选项（`mode: "precision"`、`enable_video_stretching: false`、`speaker_num: 1`、`enable_speech_enhancement: false`、`keep_the_same_format: true`）同时提交 `"video"` 与 `"srt"` 资产及 `--srt-asset-receipt`、双闸门回执，建项后以 `download-srt --approved-srt ... --expect-single-cue` 独立回读核验；同一任务中用户已明确指令“翻译好即可上传 HeyGen”且余额充足时，可直接创建 Proofread 草稿（质量硬闸门与哈希绑定绝不放宽）；正式成片生成与 YouTube 公开发布仍须单独确认。
 - 整段校对时不因接口原有段数而碎拆；`update-target-srt` 会在提交前先比对远端段数，段数不一致直接停机；用户网页改字后沿用原草稿继续，不重建草稿；遇超时用 `retry-intent` 沿原幂等键最多重试 2 次。
 
 ## 本地包装与验收
