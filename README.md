@@ -2,9 +2,9 @@
 
 供团队与个人创作者在 Mac / Windows + Codex 中使用的短视频制作工作流 Skill：**批量切片与连续审核、带出处选文与轻量/双模型译审、语速与画面双强闸门、HeyGen 网页校对与下载、真实音频字幕包装、YouTube 私密上传**，并附带可选的 **频道运营与增长模块** 与 **Dagu 单次隔离编排指南**。保留各自的剪辑软件，机械执行与强校验由包内脚本完成，内容定稿与账号/付费/公开发布由本人确认。
 
-**当前版本：v2.4.0。** 从下方入口安装，按需要选择功能。
+**当前版本：v2.4.1。** 从下方入口安装，按需要选择功能。
 
-- [下载安装包](https://github.com/pantoneray/video-workflow-starter/releases/tag/v2.4.0)（下载命名为 `video-workflow-starter-2.4.0.zip` 的附件及 `.sha256` 校验文件）
+- [下载安装包](https://github.com/pantoneray/video-workflow-starter/releases/tag/v2.4.1)（下载命名为 `video-workflow-starter-2.4.1.zip` 的附件及 `.sha256` 校验文件）
 - [新版安装、步骤介绍与可复制指令](GETTING_STARTED.md)
 - [普通使用说明](普通使用说明.md) · [老用户升级与回滚](UPGRADE.md)
 - [Notion 一等审核交付指南](references/notion-review-setup.md) · [译审模式与可选 Gemini 说明](references/translation-provider-status.md)
@@ -18,7 +18,7 @@
 https://github.com/pantoneray/video-workflow-starter
 
 请先读 README.md、GETTING_STARTED.md、UPGRADE.md、SKILL.md 和 INTEGRATIONS.md。
-本次安装 v2.4.0，请从该版本 Release 下载完整 ZIP 及对应 SHA256 文件，
+本次安装 v2.4.1，请从该版本 Release 下载完整 ZIP 及对应 SHA256 文件，
 核对 SHA256 后安装，不要另行克隆私有依赖。
 
 识别我的系统。先问我需要哪些功能：批量切片、资料选文与译审、

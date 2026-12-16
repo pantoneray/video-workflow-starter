@@ -28,32 +28,40 @@ API Key 备用路线把 `--operation` 改为 `api_key_proofread_create` 或 `api
    - 先运行 `python3 workflow.py speech get-profile --config <项目/video-config.json> --locale <语种>`：
      - 返回 `needs_initial_rate` 时，**主动提醒用户一次性填入目标语种语速**（可直接提供有效字符/分钟或词/分钟、确认平均值估算，或运行 `speech calibrate` 测算），然后用 `python3 workflow.py speech save-profile --config <项目/video-config.json> --locale <语种> --rate <数值> --unit words_per_minute|effective_characters_per_minute --pause <秒> --tolerance <秒> --basis "<依据说明>"` 写入项目配置；
      - 返回 `loaded_saved_profile` 时，**自动拉取已保存配置并明确告知用户**（“已自动读取你保存的 `<locale>` 语速配置，如需调整随时说明”），无需每批重复询问。
-   - 用 `speech prepare` 生成预估字幕，再运行语速强闸门核验无括号解释且时间窗与语速匹配：
+   - 用 `speech prepare --single-cue` 按语速将审定全文合并为**单段（1 cue）SRT**（`single-cue.srt`，默认起点 `0.4s`，结束时间按语速计算且不超过视频时长），同时产出 `pause_seconds=0.0` 的 `single-cue-timing-binding.json`（保留原保存配置中的句间停顿不变），再运行语速强闸门核验无括号解释且时间窗与语速匹配：
 
 ```bash
+python3 workflow.py speech prepare --text <批准文案.txt> --clip <上传视频.mp4> --profile <语速配置.json> --out <预检目录> --single-cue
 python3 workflow.py speech-gate --copy <批准文稿.json> --timing <语速绑定.json> --language <语种> --phase prepare --receipt <回执目录>/speech-prepare.json
 ```
 
 3. **保持切片原画幅与原画质准备上传副本**：
    - HeyGen 上传视频**必须保持已审切片的原始画幅比例、原始分辨率和原画质**（禁止传 9:16 裁剪预览或低清代理）。
    - 本机已安装 CLI 的视频简单上传上限为 **50 MB**。超限时运行 `python3 workflow.py upload-video --source <已切片.mp4> --out <新目录>/upload.mp4 --verify-ssim` 制作默认 `<=48 MB` 的 H.264/AAC 副本（保持原始分辨率、帧率与原速原声，并核验全帧 SSIM ≥ 0.98）；不得覆盖原片。
-4. **通过画面与语速双强闸门后上传素材**：
+4. **通过画面与语速双强闸门后，先分别上传视频与单段 SRT 资产**：
 
 ```bash
 python3 workflow.py visual-gate --manifest <upload-manifest.json> --reviews <visual-reviews目录> --receipt <回执目录>/visual-gate.json
 python3 workflow.py speech-gate --copy <批准文稿.json> --timing <语速绑定.json> --language <语种> --phase upload --manifest <upload-manifest.json> --receipt <回执目录>/speech-upload.json
 python3 workflow.py heygen-web upload-asset --file <视频.mp4> --preflight <预检目录>/preflight.json --expected-email <本人邮箱> --receipt <新回执目录>/video-asset.json --visual-gate-receipt <回执目录>/visual-gate.json
+python3 workflow.py heygen-web upload-target-srt --file <预检目录>/single-cue.srt --text <批准文案.txt> --preflight <预检目录>/preflight.json --expected-email <本人邮箱> --receipt <新回执目录>/srt-asset.json --review-version <vN.json> --review-decision <decision.json>
 ```
 
-5. **创建单语种 Proofread 草稿与更新目标 SRT**：
-   - 把结果 `asset_id` 填入 [Proofread 配置示例](config/heygen-proofread.example.json)，设单个目标语种、`mode` 与明确的 `enable_video_stretching` 值。
-   - 创建草稿时传入双强闸门回执：
+5. **按规范选项随视频与单段 SRT 一起创建 Proofread 草稿并回读核验**：
+   - 将视频与单段 SRT 的两个 `asset_id` 填入 [Proofread 配置示例](config/heygen-proofread.example.json)，并严格保持建项选项：`mode: "precision"`、`enable_video_stretching: false`、`speaker_num: 1`、`enable_speech_enhancement: false`、`keep_the_same_format: true`（漏选或错选选项可能导致远端分段或翻译偏离预期）。
+   - 创建草稿时必须同时传入 `--srt-asset-receipt`、`--visual-gate-receipt` 与 `--speech-gate-receipt`（脚本会强校验 `single-cue.srt` → `preflight` → `speech-gate` → `srt-asset` → `payload.srt.asset_id` 完整哈希链）：
 
 ```bash
-python3 workflow.py heygen-web create-draft --payload <个人proofread.json> --preflight <预检目录>/preflight.json --asset-receipt <回执目录>/video-asset.json.result.json --text <逐句文案.txt> --review-version <vN.json> --review-decision <decision.json> --expected-email <本人邮箱> --receipt <回执目录>/draft.json --paid-authorization <本次人工批准.json> --confirm-paid --visual-gate-receipt <回执目录>/visual-gate.json --speech-gate-receipt <回执目录>/speech-upload.json
+python3 workflow.py heygen-web create-draft --payload <个人proofread.json> --preflight <预检目录>/preflight.json --asset-receipt <回执目录>/video-asset.json.result.json --srt-asset-receipt <回执目录>/srt-asset.json.result.json --text <批准文案.txt> --review-version <vN.json> --review-decision <decision.json> --expected-email <本人邮箱> --receipt <回执目录>/draft.json --paid-authorization <本次人工批准.json> --confirm-paid --visual-gate-receipt <回执目录>/visual-gate.json --speech-gate-receipt <回执目录>/speech-upload.json
 ```
 
-   - 随后用 `upload-target-srt` 与 `update-target-srt` 上传目标 SRT 并核对 `roundtrip_exact: true`。使用整段校对模式时不因接口段数变化限制而碎拆整段。
+   - 草稿就绪后必须运行 `download-srt` 核验远端实际输出为唯一单段、正文与时间窗均一致（不以 `initial_srt_attached=true` 冒充远端已采用；不一致时停止后续生成）：
+
+```bash
+python3 workflow.py heygen-web download-srt --proofread-id <ID> --expected-email <本人邮箱> --out <新目录>/readback.srt --approved-srt <预检目录>/single-cue.srt --expect-single-cue
+```
+
+   - 仅当网页审改后或需在**段数一致**的前提下定点替换远端字幕时才使用 `update-target-srt`（脚本在提交前会先核验远端段数与本地段数是否一致，不一致则直接拦截报错，严禁为迁就远端多段而碎拆整段）。
 6. **幂等恢复与超时处理**：
    - 若网络错误或超时导致状态为 `submitted_outcome_unknown`，**先查远端草稿/资产列表确认是否已创建**；确认未创建时，用 `heygen-web retry-intent --intent <intent.json> --expected-email <本人邮箱> --cli-args ...` 沿用**原 `idempotency_key` 最多重试 2 次**，严禁换新 nonce 重复提交。
 7. **网页试听、改字与最终生成下载**：

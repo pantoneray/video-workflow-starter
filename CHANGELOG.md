@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## 2.4.1 — 2026-12-16
+
+- **按一次性语速合并单段 SRT 并随视频同创 Proofread 草稿（修复先空建草稿再 PUT /srt 触发段数不一致报错）**：
+  - 升级 `speech_plan.py`：`prepare` 新增 `--single-cue` 与 `--start-offset`（默认 `0.4s`），按已保存语速将审定全文合并为单段 `single-cue.srt`（带毫秒边界与不越片长校验），并生成 `pause_seconds=0.0` 的 `single-cue-timing-binding.json`（不改写原保存配置中的句间停顿）以无缝衔接 `speech_timing_gate.py`；
+  - 更新 `config/heygen-proofread.example.json`：补齐规范建项选项（`mode: "precision"`、`enable_video_stretching: false`、`speaker_num: 1`、`enable_speech_enhancement: false`、`keep_the_same_format: true`）与初始 `"srt"` 资产字段；
+  - 加固 `heygen_web.py`：
+    - 单段模式下 `upload-target-srt` 强制校验 1 cue 与 `single_cue_srt_sha256`（拦截同文异轴/多段 SRT）；
+    - `create-draft` 新增 `--srt-asset-receipt`，单段模式下强制要求 `payload.srt`、`--srt-asset-receipt` 与 `--visual-gate-receipt` / `--speech-gate-receipt` 双强闸门回执并闭合完整文件哈希链，缺失或不一致在领取付费授权前拒绝；
+    - `download-srt` 新增 `--approved-srt` 与 `--expect-single-cue`，支持建草稿后强制回读核验唯一 cue、正文与时间窗；
+    - `update-target-srt` 新增远端段数前置检查，远端获取/解析失败或段数不一致时在写意图与发 `PUT` 请求前报错停机。
+  - 同步更新 `SKILL.md`、`INTEGRATIONS.md`、`references/production-rules.md` 与全套安装/升级文档至 `v2.4.1`。
+
 ## 2.4.0 — 2026-12-15
 
 - **语速强闸门与一次性配置自动沿用**：

@@ -216,7 +216,9 @@ def calibrate(text_path, audio_path, speech_seconds, locale, output):
     return result
 
 
-def prepare(text_path, clip_path, profile_path, out):
+def prepare(text_path, clip_path, profile_path, out, *, single_cue=False, start_offset=0.4):
+    if isinstance(start_offset, bool) or not isinstance(start_offset, (int, float)) or not math.isfinite(start_offset) or start_offset < 0:
+        raise ValueError("start_offset 须为有限非负秒数")
     lines = read_lines(text_path)
     profile = json.loads(Path(profile_path).read_text(encoding="utf-8"))
     if profile.get("approved") is not True:
@@ -234,15 +236,95 @@ def prepare(text_path, clip_path, profile_path, out):
     counts = [effective_count(line, method=method) for line in lines]
     if any(c <= 0 for c in counts):
         raise ValueError("文案每行均须包含可计数的有效内容")
+    rate_key = "target_wpm" if method == "whitespace_tokens" else "target_effective_cpm"
+    count_key = "word_count" if method == "whitespace_tokens" else "effective_characters"
+    locale = profile.get("locale") or profile.get("language")
+
+    if single_cue:
+        merged_text = " ".join(lines)
+        total_count = effective_count(merged_text, method=method)
+        if total_count <= 0:
+            raise ValueError("合并后文案须包含可计数的有效内容")
+        expected_speech = total_count / rate * 60
+        start_ms = round(start_offset * 1000)
+        end_ms = round((start_offset + expected_speech) * 1000)
+        clip_ms = math.floor(clip_seconds * 1000)
+        expected_total = end_ms / 1000
+        difference = round(expected_total - clip_seconds, 3)
+        within_clip = start_ms < end_ms <= clip_ms
+        status = (
+            "ready_for_review"
+            if within_clip and abs(difference) <= tolerance
+            else "needs_better_clip_or_text_review"
+        )
+        result = {
+            "status": status,
+            "purpose": "estimated_pre_heygen_timeline_not_final_audio_alignment",
+            "cue_mode": "single_cue",
+            "locale": locale,
+            "counting_method": method,
+            count_key: total_count,
+            rate_key: rate,
+            "start_offset_seconds": round(start_ms / 1000, 3),
+            "estimated_speech_seconds": round(expected_speech, 3),
+            "estimated_total_seconds": round(expected_total, 3),
+            "pause_seconds_used": 0.0,
+            "clip_seconds": round(clip_seconds, 3),
+            "difference_seconds": difference,
+            "tolerance_seconds": tolerance,
+            "fits_within_clip": within_clip,
+            "cue_count": 1,
+            "text_sha256": sha(text_path),
+            "clip_sha256": sha(clip_path),
+            "profile_sha256": sha(profile_path),
+        }
+        out = Path(out)
+        out.mkdir(parents=True, exist_ok=False)
+        if status == "ready_for_review":
+            srt_name = "single-cue.srt"
+            srt_path = out / srt_name
+            srt_content = f"1\n{timestamp(start_ms / 1000)} --> {timestamp(end_ms / 1000)}\n{merged_text}\n"
+            write_new(srt_path, srt_content)
+            srt_hash = sha(srt_path)
+            result["single_cue_srt"] = srt_name
+            result["single_cue_srt_sha256"] = srt_hash
+            unit = profile.get("unit") or (
+                "words_per_minute" if method == "whitespace_tokens" else "effective_characters_per_minute"
+            )
+            voice_ref = str(profile.get("voice_ref") or "default").strip() or "default"
+            timing_binding = {
+                "cue_mode": "single_cue",
+                "language": locale,
+                "voice_ref": voice_ref,
+                "basis": "approved_language_voice_rate",
+                "srt_path": srt_name,
+                "srt_sha256": srt_hash,
+                "merged_text_sha256": hashlib.sha256(merged_text.encode("utf-8")).hexdigest(),
+                "start_offset_seconds": result["start_offset_seconds"],
+                "pause_seconds": 0.0,
+                "rate_profile": {
+                    "language": locale,
+                    "voice_ref": voice_ref,
+                    "kind": "estimate",
+                    "value": rate,
+                    "unit": unit,
+                    "counting_method": method,
+                    "duration_tolerance_seconds": tolerance,
+                },
+                "note": "单段模式纯口播窗口不含句间停顿（pause_seconds=0.0），未修改用户原保存语速配置中的 pause_seconds_between_cues。",
+            }
+            write_new(out / "single-cue-timing-binding.json", json.dumps(timing_binding, ensure_ascii=False, indent=2) + "\n")
+            result["timing_binding"] = "single-cue-timing-binding.json"
+        write_new(out / "preflight.json", json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+        return result
+
     expected_speech = sum(counts) / rate * 60
     expected_total = expected_speech + pause * (len(lines) - 1)
     difference = round(expected_total - clip_seconds, 3)
-    rate_key = "target_wpm" if method == "whitespace_tokens" else "target_effective_cpm"
-    count_key = "word_count" if method == "whitespace_tokens" else "effective_characters"
     result = {
         "status": "ready_for_review" if abs(difference) <= tolerance else "needs_better_clip_or_text_review",
         "purpose": "estimated_pre_heygen_timeline_not_final_audio_alignment",
-        "locale": profile.get("locale") or profile.get("language"),
+        "locale": locale,
         "counting_method": method,
         count_key: sum(counts),
         rate_key: rate,
@@ -286,6 +368,8 @@ def main():
     c.add_argument("--clip", required=True)
     c.add_argument("--profile", required=True)
     c.add_argument("--out", required=True)
+    c.add_argument("--single-cue", action="store_true", help="按一次性语速合并为单段（整段）SRT 供随视频同创 HeyGen 草稿")
+    c.add_argument("--start-offset", type=float, default=0.4, help="单段模式起播偏移秒数（默认 0.4）")
 
     c = sub.add_parser("get-profile", help="读取包外项目配置中已保存的语种语速；首次缺失时提示填写一次")
     c.add_argument("--config", required=True)
@@ -307,7 +391,14 @@ def main():
         if a.action == "calibrate":
             result = calibrate(a.text, a.audio, a.speech_seconds, a.locale, a.out)
         elif a.action == "prepare":
-            result = prepare(a.text, a.clip, a.profile, a.out)
+            result = prepare(
+                a.text,
+                a.clip,
+                a.profile,
+                a.out,
+                single_cue=a.single_cue,
+                start_offset=a.start_offset,
+            )
         elif a.action == "get-profile":
             result = get_saved_profile(a.config, a.locale)
         else:

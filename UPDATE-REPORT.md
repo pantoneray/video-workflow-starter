@@ -1,8 +1,13 @@
-# v2.4.0 更新报告
+# v2.4.1 更新报告
 
-本版本将近期实际多语种批产与频道运营中沉淀的确定性防线和提效流程正式并入公开 Skill，并保持个人数据与开源包严格隔离。
+本版本在 v2.4.0 双强质量闸门与运营模块基础上，补齐了**按一次性语速合并单段 SRT 并随视频同创 HeyGen Proofread 草稿**的完整链路与强校验，彻底避免先空建草稿再调用 `PUT /srt` 触发段数不一致报错。
 
-## 核心更新
+## v2.4.1 重点更新
+
+- **单段合并 SRT 随视频同创草稿**：`speech_plan.py prepare --single-cue` 按已保存语速生成单段 `single-cue.srt` 与 `pause_seconds=0.0` 单段绑定（不改原保存配置）；更新 `config/heygen-proofread.example.json` 补齐 `mode`、`enable_video_stretching`、`speaker_num`、`enable_speech_enhancement`、`keep_the_same_format` 与 `"srt"` 资产字段。
+- **完整同源哈希链与防错阻断**：`heygen_web.py` 在单段模式下强制绑定 `single-cue.srt` → `preflight` → `speech-gate` → `srt-asset` → `payload.srt.asset_id` 及双强闸门回执；`download-srt` 新增 `--approved-srt --expect-single-cue` 独立回读核验；`update-target-srt` 提交前先核对远端段数，不一致时直接报错停机。
+
+## v2.4.0 核心更新（延续保留）
 
 1. **双强质量闸门与 Dagu 接线就绪**：
    - 新增 `speech_timing_gate.py`（`workflow.py speech-gate`）：强制校验语速单位/计数口径、SRT 连续性与时长、拦截口播括号解释 `()`/`（）` 与按画面全长铺满未校准字幕；

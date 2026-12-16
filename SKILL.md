@@ -2,7 +2,7 @@
 name: video-workflow-starter
 description: 根据用户提示词从指定素材自主裁切 30–45 秒视频、提取有出处的文案并翻译复核（支持免 Gemini 轻量模式）、通过双强闸门调用脚本上传 HeyGen 网页校对与生成下载、按真实音频包装字幕，以及上传 YouTube 私密视频；推荐 Notion 一等审核交付并支持频道运营增长扩展。
 metadata:
-  version: "2.4.0"
+  version: "2.4.1"
 ---
 
 # 视频工作流
@@ -80,10 +80,14 @@ metadata:
 3. **切片原画幅与原画质上传**：
    - HeyGen 上传视频**必须保持已审切片的原始画幅比例、原始分辨率和原画质**（无论源片是横屏 16:9 还是其他画幅，均禁止误传 9:16 裁剪预览或低清代理）。
    - 若切片超过 CLI 50 MB 简单上传上限，用 `python3 workflow.py upload-video --source <切片> --out <新目录>/upload.mp4 --verify-ssim` 制作 `<=48 MB`、**保持原分辨率与帧率**的 H.264/AAC 上传副本，并核验全帧 SSIM ≥ 0.98。
-4. **双强闸门强制拦截与上传授权口径**：
-   - 调用 `heygen-web upload-asset` 与 `create-draft` 前，必须通过 `speech-gate`（`prepare` / `upload`）与 `visual-gate` 双重校验并传入回执；若同一任务中用户**已明确指令“翻译好即可上传 HeyGen”且账号余额充足**，可直接视作本批 Proofread 校对草稿上传授权，不再反复追问；但画面或语速闸门不通过时**必须阻断**。正式成片生成与 YouTube 公开发布仍需单独确认。
-5. **整段校对、网页修改与幂等恢复**：
-   - 使用整段校对模式时，禁止为迁就接口原有段数而把长段碎拆；如遇 API 拒绝段数变化则报错停机。
+4. **按语速合并单段 SRT 并随视频同创草稿（强制双闸门 + 完整选项）**：
+   - 用户审定翻译且已取得一次性语速配置后，运行 `python3 workflow.py speech prepare --text <批准文案.txt> --clip <上传视频.mp4> --profile <语速配置.json> --out <预检目录> --single-cue`，按语速将全文合并为**单段（1 cue）SRT**（`single-cue.srt`，默认起点 `0.4s`，结束时间按语速算出且不得超过视频时长，绝不按画面总长硬铺满），并自动产出 `pause_seconds=0.0` 的 `single-cue-timing-binding.json`（不改写原保存配置中的句间停顿）以直通 `speech-gate`。
+   - 通过 `visual-gate` 与 `speech-gate` 后，**先分别上传视频（`upload-asset`）与该单段 SRT（`upload-target-srt`）取得两个 `asset_id`**；
+   - 创建草稿（`create-draft`）时，必须按 [Proofread 配置示例](config/heygen-proofread.example.json) 在 `proofread.json` 中同时填写 `"video"` 与 `"srt"` 两个 `asset_id` 及规范建项选项（`mode: "precision"`、`enable_video_stretching: false`、`speaker_num: 1`、`enable_speech_enhancement: false`、`keep_the_same_format: true`），并传入 `--srt-asset-receipt`、`--visual-gate-receipt` 与 `--speech-gate-receipt`——脚本强校验完整文件哈希链与双闸门通过状态，在建项时直接锁定远端为单段结构。
+   - 若同一任务中用户**已明确指令“翻译好即可上传 HeyGen”且账号余额充足**，可直接视作本批 Proofread 校对草稿上传授权，不再反复追问；但画面、语速闸门或哈希绑定任一不通过时**必须阻断**。正式成片生成与 YouTube 公开发布仍需单独确认。
+5. **创建后回读核验、网页修改与幂等恢复**：
+   - 草稿创建完成后，必须运行 `heygen-web download-srt --proofread-id <ID> --expected-email <本人邮箱> --out <新目录>/readback.srt --approved-srt <single-cue.srt> --expect-single-cue` 核验远端实际输出为唯一单段、正文与获批译稿一致且时间窗匹配；不一致时停止后续生成（不以 `initial_srt_attached=true` 冒充远端已采用）。
+   - 使用整段校对模式时，禁止为迁就接口原有段数而把长段碎拆；`update-target-srt` 会在提交前先核对远端段数，若段数不一致直接报错停机，不发必败请求。
    - 用户在网页试听改字后，用 `download-srt` 取回当前稿，修订批准后沿用**原 Proofread 草稿**更新，不重建草稿。
    - 若请求超时或状态未知，先查远端是否已创建，再用 `heygen-web retry-intent` 沿用**原 `idempotency_key` 最多重试 2 次**（严禁换新 key 重提）。
 

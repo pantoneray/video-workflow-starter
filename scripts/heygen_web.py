@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from datetime import datetime
@@ -49,16 +50,41 @@ def run_cli(args, timeout=180):
         raise ValueError("HeyGen CLI 未返回 JSON") from exc
 
 
-def validate_gate_receipts(*, file_path=None, text_path=None, visual_gate_receipt=None, speech_gate_receipt=None):
+def parse_srt_bytes(raw_bytes):
+    with tempfile.NamedTemporaryFile("wb", suffix=".srt", delete=False) as tmp:
+        tmp.write(raw_bytes)
+        tmp_path = Path(tmp.name)
+    try:
+        return parse_srt(tmp_path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
+
+
+def validate_gate_receipts(
+    *,
+    file_path=None,
+    text_path=None,
+    expected_video_sha256=None,
+    expected_srt_sha256=None,
+    visual_gate_receipt=None,
+    speech_gate_receipt=None,
+    require_both=False,
+):
+    if require_both:
+        if visual_gate_receipt is None:
+            raise ValueError("单段创建草稿模式必须提供画面连续审核闸门回执（--visual-gate-receipt）")
+        if speech_gate_receipt is None:
+            raise ValueError("单段创建草稿模式必须提供语速与字幕时间码闸门回执（--speech-gate-receipt）")
     if visual_gate_receipt is not None:
         vg = json.loads(Path(visual_gate_receipt).read_text(encoding="utf-8"))
         if vg.get("status") != "pass" or not vg.get("items"):
             raise ValueError("画面连续审核闸门未通过（visual_review_gate）")
         if any(item.get("status") != "pass" for item in vg["items"]):
             raise ValueError("画面连续审核闸门存在未通过条目")
-        if file_path is not None:
-            file_hash = digest(file_path)
-            if not any(item.get("video_sha256") == file_hash for item in vg["items"]):
+        target_video_hash = expected_video_sha256 or (digest(file_path) if file_path is not None else None)
+        if target_video_hash is not None:
+            if not any(item.get("video_sha256") == target_video_hash for item in vg["items"]):
                 raise ValueError("画面审核回执绑定的媒体哈希与待上传视频不一致")
     if speech_gate_receipt is not None:
         sg = json.loads(Path(speech_gate_receipt).read_text(encoding="utf-8"))
@@ -68,12 +94,17 @@ def validate_gate_receipts(*, file_path=None, text_path=None, visual_gate_receip
             raise ValueError("语速与字幕时间码闸门存在未通过条目")
         if text_path is not None:
             raw_text = Path(text_path).read_text(encoding="utf-8-sig")
+            merged_text = " ".join(line.strip() for line in raw_text.splitlines() if line.strip())
             candidates = {
                 hashlib.sha256(raw_text.encode("utf-8")).hexdigest(),
                 hashlib.sha256(raw_text.strip().encode("utf-8")).hexdigest(),
+                hashlib.sha256(merged_text.encode("utf-8")).hexdigest(),
             }
             if not any(item.get("translation_sha256") in candidates for item in sg["items"]):
                 raise ValueError("语速闸门回执绑定的译稿哈希与当前稿件不一致")
+        if expected_srt_sha256 is not None:
+            if not any(item.get("srt_sha256") == expected_srt_sha256 for item in sg["items"]):
+                raise ValueError("语速闸门回执绑定的 SRT 哈希与待提交的单段 SRT 不一致")
 
 
 def recover_idempotent_cli(intent_path, cli_args, *, max_retries=2, timeout=180, runner=None, existing_check=None):
@@ -172,8 +203,15 @@ def upload_target_srt(path, text_path, preflight, expected_email, receipt, revie
     report = validate_preflight(preflight)
     if report.get("text_sha256") != digest(text_path):
         raise ValueError("目标语言文案与视频预检版本不一致")
-    if normalized(full_text(parse_srt(path))) != normalized(read_text(text_path)):
+    cues = parse_srt(path)
+    if normalized(full_text(cues)) != normalized(read_text(text_path)):
         raise ValueError("目标语言 SRT 与预检文案正文不一致")
+    if report.get("cue_mode") == "single_cue":
+        if len(cues) != 1:
+            raise ValueError("单段预检模式仅允许上传合并后的单段（1 cue）SRT，禁止上传多段字幕")
+        expected_srt_hash = report.get("single_cue_srt_sha256")
+        if not expected_srt_hash or digest(path) != expected_srt_hash:
+            raise ValueError("待上传的单段 SRT 文件哈希与当前预检生成的 single-cue.srt 不一致（防止同文异轴绕过）")
     intent = {
         "operation": "cli_oauth_srt_asset_upload",
         "status": "submitted_outcome_unknown",
@@ -212,11 +250,13 @@ def create_draft(
     review_decision,
     paid_authorization,
     *,
+    srt_asset_receipt=None,
     visual_gate_receipt=None,
     speech_gate_receipt=None,
 ):
     account = auth_check(expected_email)
     payload = json.loads(Path(payload_path).read_text(encoding="utf-8"))
+    report = validate_preflight(preflight)
     validate_asset_binding(payload, preflight, asset_receipt)
     if (
         not payload.get("title")
@@ -226,10 +266,45 @@ def create_draft(
     ):
         raise ValueError("网页校对草稿须有标题、单个目标语种、模式及明确的动态时长布尔值")
     approved = approved_preflight(review_version, review_decision, text_path, preflight, payload["output_languages"][0])
+    is_single_cue = report.get("cue_mode") == "single_cue"
+    srt_field = payload.get("srt")
+    if srt_field is not None:
+        if (
+            not isinstance(srt_field, dict)
+            or srt_field.get("type") != "asset_id"
+            or not isinstance(srt_field.get("asset_id"), str)
+            or not srt_field["asset_id"].strip()
+        ):
+            raise ValueError("proofread.json 中的 srt 字段必须为 {\"type\": \"asset_id\", \"asset_id\": \"...\"} 格式")
+    if is_single_cue:
+        if srt_field is None:
+            raise ValueError("单段模式创建草稿时必须在 proofread.json 中携带初始 srt 资产，随视频一起锁定单段结构")
+        if srt_asset_receipt is None:
+            raise ValueError("单段模式创建草稿时必须提供 --srt-asset-receipt 回执以校验初始 SRT 同源性")
+    srt_asset = None
+    if srt_asset_receipt is not None:
+        if srt_field is None:
+            raise ValueError("已传 --srt-asset-receipt，但 proofread.json 缺少 srt 字段")
+        srt_asset = json.loads(Path(srt_asset_receipt).read_text(encoding="utf-8"))
+        if (
+            srt_asset.get("operation") != "cli_oauth_srt_asset_upload"
+            or srt_asset.get("status") != "uploaded"
+            or srt_asset.get("account_email", "").casefold() != expected_email.casefold()
+            or srt_asset.get("review_version_sha256") != approved["version_sha256"]
+            or srt_asset.get("asset_id") != srt_field["asset_id"]
+        ):
+            raise ValueError("初始 SRT 上传回执与当前账号、获批译稿版本或 payload.srt.asset_id 不一致")
+        if is_single_cue:
+            expected_srt_hash = report.get("single_cue_srt_sha256")
+            if not expected_srt_hash or srt_asset.get("sha256") != expected_srt_hash:
+                raise ValueError("初始 SRT 上传回执的文件哈希与当前预检 single-cue.srt 不一致")
     validate_gate_receipts(
         text_path=text_path,
+        expected_video_sha256=report.get("clip_sha256"),
+        expected_srt_sha256=srt_asset.get("sha256") if (is_single_cue and srt_asset) else None,
         visual_gate_receipt=visual_gate_receipt,
         speech_gate_receipt=speech_gate_receipt,
+        require_both=is_single_cue,
     )
     scope = create_scope("cli_oauth_proofread_create", expected_email, preflight, payload_path)
     verify_paid(paid_authorization, scope, account["billing_type"])
@@ -237,6 +312,7 @@ def create_draft(
         "operation": "cli_oauth_proofread_create",
         "status": "submitted_outcome_unknown",
         "asset_id": payload["video"]["asset_id"],
+        "initial_srt_asset_id": srt_field["asset_id"] if srt_field else None,
         "request_sha256": digest(payload_path),
         "idempotency_key": str(uuid.uuid4()),
         "account_email": expected_email,
@@ -261,6 +337,8 @@ def create_draft(
         "web_editor_opened_by_reviewer": False,
         "final_generation_submitted": False,
         "dynamic_duration_requested": payload["enable_video_stretching"],
+        "initial_srt_attached": srt_field is not None,
+        "initial_srt_asset_id": srt_field["asset_id"] if srt_field else None,
         "review_version_sha256": approved["version_sha256"],
         "visual_gate_verified": visual_gate_receipt is not None,
         "speech_gate_verified": speech_gate_receipt is not None,
@@ -303,7 +381,8 @@ def update_target_srt(
     asset = json.loads(Path(asset_receipt).read_text(encoding="utf-8"))
     version = load_review(review_version)
     approved = verify_approval(version, load_review(review_decision))
-    if normalized(full_text(parse_srt(approved_srt))) != normalized(version["translation"]):
+    local_cues = parse_srt(approved_srt)
+    if normalized(full_text(local_cues)) != normalized(version["translation"]):
         raise ValueError("目标 SRT 与当前批准译稿不一致")
     if (
         asset.get("operation") != "cli_oauth_srt_asset_upload"
@@ -313,6 +392,17 @@ def update_target_srt(
         or asset.get("review_version_sha256") != approved["version_sha256"]
     ):
         raise ValueError("目标 SRT 与当前账号的上传回执不一致")
+    try:
+        current_remote = remote_srt_bytes(proofread_id)
+        remote_cues = parse_srt_bytes(current_remote)
+    except Exception as exc:
+        raise ValueError(f"更新前读取或解析远端草稿 SRT 失败，已中止提交：{exc}") from exc
+    if len(remote_cues) != len(local_cues):
+        raise ValueError(
+            f"远端草稿当前为 {len(remote_cues)} 段，而本地目标 SRT 为 {len(local_cues)} 段；"
+            "HeyGen 官方 PUT /srt 接口不支持增删或合并段数。请在 create-draft 创建草稿时随视频一并提交合并后的单段 SRT 锁定段数，"
+            "或在 HeyGen 网页编辑器手动合并段数后再更新（严禁为迁就远端段数而碎拆整段）。"
+        )
     intent = {
         "operation": "cli_oauth_target_srt_update",
         "status": "submitted_outcome_unknown",
@@ -337,19 +427,44 @@ def update_target_srt(
     return result
 
 
-def download_srt(proofread_id, expected_email, output):
+def download_srt(proofread_id, expected_email, output, *, approved_srt=None, expect_single_cue=False):
     auth_check(expected_email)
     output = Path(output)
     data = remote_srt_bytes(proofread_id)
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("xb") as f:
         f.write(data)
+    remote_cues = parse_srt(output)
+    verification = {
+        "remote_cue_count": len(remote_cues),
+        "expect_single_cue": bool(expect_single_cue),
+        "approved_srt_checked": approved_srt is not None,
+    }
+    if expect_single_cue and len(remote_cues) != 1:
+        raise ValueError(
+            f"远端回读 SRT 为 {len(remote_cues)} 段而非单段（1 cue）；请核对建草稿参数或停止后续生成"
+        )
+    if approved_srt is not None:
+        local_cues = parse_srt(Path(approved_srt))
+        if len(remote_cues) != len(local_cues):
+            raise ValueError(
+                f"远端回读 SRT 段数（{len(remote_cues)}）与获批字幕段数（{len(local_cues)}）不一致，已停止后续生成"
+            )
+        if normalized(full_text(remote_cues)) != normalized(full_text(local_cues)):
+            raise ValueError("远端回读 SRT 正文与获批字幕不一致，已停止后续生成")
+        remote_windows = [(c.start, c.end) for c in remote_cues]
+        local_windows = [(c.start, c.end) for c in local_cues]
+        if remote_windows != local_windows:
+            raise ValueError("远端回读 SRT 时间窗与获批字幕不一致，已停止后续生成")
+        verification["verified_against_approved_srt"] = True
+        verification["approved_srt_sha256"] = digest(Path(approved_srt))
     receipt = {
         "operation": "cli_oauth_proofread_srt",
         "proofread_id": proofread_id,
         "account_email": expected_email,
         "file": str(output),
         "sha256": digest(output),
+        **verification,
     }
     save_new(str(output) + ".receipt.json", receipt)
     return receipt
@@ -552,8 +667,9 @@ def main():
     a.add_argument("--review-decision", required=True)
     a.add_argument("--paid-authorization", required=True)
     a.add_argument("--confirm-paid", action="store_true")
-    a.add_argument("--visual-gate-receipt", help="visual_review_gate 通过回执路径")
-    a.add_argument("--speech-gate-receipt", help="speech_timing_gate 通过回执路径")
+    a.add_argument("--srt-asset-receipt", help="初始合并单段 SRT 上传回执路径（单段模式必填）")
+    a.add_argument("--visual-gate-receipt", help="visual_review_gate 通过回执路径（单段模式必填）")
+    a.add_argument("--speech-gate-receipt", help="speech_timing_gate 通过回执路径（单段模式必填）")
 
     a = sub.add_parser("draft-status")
     a.add_argument("--proofread-id", required=True)
@@ -563,6 +679,8 @@ def main():
     a.add_argument("--proofread-id", required=True)
     a.add_argument("--expected-email", required=True)
     a.add_argument("--out", required=True)
+    a.add_argument("--approved-srt", help="可选：回读后对照核验段数、正文与时间窗的本地获批 SRT")
+    a.add_argument("--expect-single-cue", action="store_true", help="要求远端回读结果严格为单段（1 cue）")
 
     a = sub.add_parser("prepare-web-review")
     a.add_argument("--proofread-id", required=True)
@@ -643,13 +761,20 @@ def main():
                 args.review_version,
                 args.review_decision,
                 args.paid_authorization,
+                srt_asset_receipt=args.srt_asset_receipt,
                 visual_gate_receipt=args.visual_gate_receipt,
                 speech_gate_receipt=args.speech_gate_receipt,
             )
         elif args.action == "draft-status":
             result = draft_status(args.proofread_id, args.expected_email)
         elif args.action == "download-srt":
-            result = download_srt(args.proofread_id, args.expected_email, args.out)
+            result = download_srt(
+                args.proofread_id,
+                args.expected_email,
+                args.out,
+                approved_srt=args.approved_srt,
+                expect_single_cue=args.expect_single_cue,
+            )
         elif args.action == "prepare-web-review":
             result = prepare_web_review(
                 args.proofread_id,

@@ -1,7 +1,11 @@
 {
-  "video": {"type": "asset_id", "asset_id": "YOUR_VIDEO_ASSET_ID"},
-  "output_languages": ["YOUR_TARGET_LANGUAGE_CODE"],
   "title": "My proofread translation",
+  "output_languages": ["YOUR_TARGET_LANGUAGE_CODE"],
   "mode": "precision",
-  "enable_video_stretching": true
+  "enable_video_stretching": false,
+  "speaker_num": 1,
+  "enable_speech_enhancement": false,
+  "keep_the_same_format": true,
+  "video": {"type": "asset_id", "asset_id": "YOUR_VIDEO_ASSET_ID"},
+  "srt": {"type": "asset_id", "asset_id": "YOUR_SINGLE_CUE_SRT_ASSET_ID"}
 }

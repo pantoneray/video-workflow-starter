@@ -1,8 +1,14 @@
-# 已安装用户升级到 v2.4.0
+# 已安装用户升级到 v2.4.1
 
 不升级不影响现有使用。升级前请备份旧 Skill 目录与个人配置，个人配置、已保存语速、账号文件与运行产物均保留在包外项目目录。
 
-## v2.4.0 升级前后主要变化
+## v2.4.1 升级前后主要变化
+
+0. **按一次性语速合并单段 SRT 并随视频同创 HeyGen 草稿（v2.4.1 补丁重点）**：
+   - 修复此前先空建草稿被 HeyGen 自动切多段、再用 `PUT /srt` 更新本地单段字幕时触发“段数不一致”报错的问题；
+   - 审定翻译并读取一次性语速后，使用 `speech prepare --single-cue` 合并为单段 `single-cue.srt`（自动产出 `pause_seconds=0.0` 绑定文件而不改原配置），先上传视频和单段 SRT，再按规范选项（`mode: "precision"`、`enable_video_stretching: false`、`speaker_num: 1`、`enable_speech_enhancement: false`、`keep_the_same_format: true`）一起提交 `create-draft` 锁定单段结构，建项后用 `download-srt --approved-srt ... --expect-single-cue` 独立回读核验。
+
+### v2.4.0 基础升级亮点
 
 1. **语速强闸门＋一次性配置自动沿用**：
    - 新增 `speech-gate` 强校验（拦截括号解释与按视频全长硬铺满字幕）；
@@ -23,7 +29,7 @@
 ## 一键发给 Codex 的升级指令
 
 ```text
-请从 pantoneray/video-workflow-starter 的 v2.4.0 Release 更新我的 Skill。
+请从 pantoneray/video-workflow-starter 的 v2.4.1 Release 更新我的 Skill。
 先阅读 UPGRADE.md 和 README.md，备份旧技能目录，并检查个人配置、账号文件、产物是否混放其中。
 保留它们和全部原素材，把个人文件留在包外项目目录。
 

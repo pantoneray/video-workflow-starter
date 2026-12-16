@@ -1,10 +1,10 @@
-# 安装与逐步使用：v2.4.0
+# 安装与逐步使用：v2.4.1
 
 可以只用其中一个步骤，也可以按顺序完成制作。以下终端示例使用 Mac；Windows 使用包内 `install.ps1`，HeyGen 网页校对路线需 WSL，配置见 [INTEGRATIONS.md](INTEGRATIONS.md)。
 
 ## 1. 安装与项目配置
 
-最方便的方法：把 [README 安装提示词](README.md#复制给-codex开始安装) 发给本机 Codex。下载 `v2.4.0` Release 的完整 ZIP 与 `.sha256` 文件，核对后解压。将完整目录放入 `~/.codex/skills/video-workflow-starter/`（Windows 为 `%USERPROFILE%\.codex\skills\video-workflow-starter\`），再安装依赖；不要搬运已有虚拟环境。
+最方便的方法：把 [README 安装提示词](README.md#复制给-codex开始安装) 发给本机 Codex。下载 `v2.4.1` Release 的完整 ZIP 与 `.sha256` 文件，核对后解压。将完整目录放入 `~/.codex/skills/video-workflow-starter/`（Windows 为 `%USERPROFILE%\.codex\skills\video-workflow-starter\`），再安装依赖；不要搬运已有虚拟环境。
 
 以下终端指令在 Skill 目录运行。尖括号是占位符，需替换为本人的真实路径；也可让 Codex 代执行：
 

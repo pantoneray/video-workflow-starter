@@ -263,5 +263,168 @@ class HeyGenWebTests(unittest.TestCase):
             )
             self.assertTrue(remote_rec["recovered_from_remote"])
 
+    def test_single_cue_create_draft_full_binding_and_guards(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            source = base / "source.mp4"; source.write_bytes(b"sample-video-single")
+            text_path = base / "text.txt"; text_path.write_text("Hello world\n", encoding="utf-8")
+            single_srt = base / "single-cue.srt"
+            single_srt.write_bytes(b"1\n00:00:00,400 --> 00:00:02,400\nHello world\n")
+            alt_timing_srt = base / "alt-timing.srt"
+            alt_timing_srt.write_bytes(b"1\n00:00:00,000 --> 00:00:05,000\nHello world\n")
+            two_cue_srt = base / "two-cue.srt"
+            two_cue_srt.write_bytes(b"1\n00:00:00,400 --> 00:00:01,400\nHello\n\n2\n00:00:01,400 --> 00:00:02,400\nworld\n")
+
+            preflight = base / "preflight.json"
+            preflight.write_text(json.dumps({
+                "status": "ready_for_review",
+                "purpose": "estimated_pre_heygen_timeline_not_final_audio_alignment",
+                "cue_mode": "single_cue",
+                "cue_count": 1,
+                "clip_sha256": web.digest(source),
+                "text_sha256": web.digest(text_path),
+                "clip_seconds": 3.0,
+                "single_cue_srt": "single-cue.srt",
+                "single_cue_srt_sha256": web.digest(single_srt),
+            }), encoding="utf-8")
+            version = {
+                "version": 1,
+                "source": {"file": "sample.md", "locator": "line 1", "original_exact": "你好世界"},
+                "target_language": "English",
+                "translation": "Hello world",
+                "translation_sha256": sha("Hello world"),
+                "independent_translation": "Hello world",
+                "blind_backtranslation": "你好世界",
+                "independent_review": "已核",
+            }
+            write_new(base / "v1.json", version)
+            write_new(base / "decision.json", human_decision(version, "human", "approve", "核对通过"))
+
+            vg = base / "visual-gate.json"
+            vg.write_text(json.dumps({
+                "status": "pass",
+                "items": [{"item_id": "1", "status": "pass", "video_sha256": web.digest(source)}],
+            }), encoding="utf-8")
+            sg = base / "speech-gate.json"
+            sg.write_text(json.dumps({
+                "status": "pass",
+                "items": [{
+                    "item_id": "1",
+                    "status": "pass",
+                    "translation_sha256": sha("Hello world"),
+                    "srt_sha256": web.digest(single_srt),
+                }],
+            }), encoding="utf-8")
+            bad_sg = base / "speech-gate-bad-srt.json"
+            bad_sg.write_text(json.dumps({
+                "status": "pass",
+                "items": [{
+                    "item_id": "1",
+                    "status": "pass",
+                    "translation_sha256": sha("Hello world"),
+                    "srt_sha256": web.digest(alt_timing_srt),
+                }],
+            }), encoding="utf-8")
+
+            calls = []
+            def fake_cli(args, timeout=180):
+                calls.append(list(args))
+                if args[:2] == ["auth", "status"]: return self.account()
+                if args[:2] == ["asset", "create"]:
+                    f = str(args[args.index("--file") + 1])
+                    return {"data": {"asset_id": "srt-single-1" if f.endswith(".srt") else "vid-single-1"}}
+                if args[:3] == ["video-translate", "proofreads", "create"]:
+                    return {"data": {"proofread_ids": ["proof-single-1"]}}
+                raise AssertionError(args)
+
+            with patch.object(web, "run_cli", side_effect=fake_cli):
+                # Same text with different timing or multi-cue must be blocked by upload_target_srt
+                with self.assertRaisesRegex(ValueError, "同文异轴"):
+                    web.upload_target_srt(alt_timing_srt, text_path, preflight, "editor@example.test", base / "alt.json", base / "v1.json", base / "decision.json")
+                with self.assertRaisesRegex(ValueError, "单段"):
+                    web.upload_target_srt(two_cue_srt, text_path, preflight, "editor@example.test", base / "two.json", base / "v1.json", base / "decision.json")
+
+                video_asset = web.upload_asset(source, preflight, "editor@example.test", base / "vid.json", visual_gate_receipt=vg)
+                srt_asset = web.upload_target_srt(single_srt, text_path, preflight, "editor@example.test", base / "srt.json", base / "v1.json", base / "decision.json")
+
+                # Missing payload.srt or missing receipts must reject BEFORE claiming paid authorization or calling create
+                payload_no_srt = {
+                    "title": "Single Cue",
+                    "output_languages": ["English"],
+                    "mode": "precision",
+                    "enable_video_stretching": False,
+                    "speaker_num": 1,
+                    "enable_speech_enhancement": False,
+                    "keep_the_same_format": True,
+                    "video": {"type": "asset_id", "asset_id": video_asset["asset_id"]},
+                }
+                cfg_no_srt = base / "no-srt.json"; cfg_no_srt.write_text(json.dumps(payload_no_srt))
+                paid_no_srt = self.approve_paid(create_scope("cli_oauth_proofread_create", "editor@example.test", preflight, cfg_no_srt), base / "paid-no-srt.json")
+                with self.assertRaisesRegex(ValueError, "携带初始 srt"):
+                    web.create_draft(cfg_no_srt, preflight, base / "vid.json.result.json", "editor@example.test", base / "d1.json",
+                                     text_path, base / "v1.json", base / "decision.json", paid_no_srt,
+                                     visual_gate_receipt=vg, speech_gate_receipt=sg)
+                self.assertFalse((Path(str(paid_no_srt) + ".claimed.json")).exists())
+
+                payload_ok = {**payload_no_srt, "srt": {"type": "asset_id", "asset_id": srt_asset["asset_id"]}}
+                cfg_ok = base / "ok.json"; cfg_ok.write_text(json.dumps(payload_ok))
+                paid_ok = self.approve_paid(create_scope("cli_oauth_proofread_create", "editor@example.test", preflight, cfg_ok), base / "paid-ok.json")
+
+                # Missing srt_asset_receipt / visual_gate / speech_gate / mismatched srt_sha256 all reject before claim_paid
+                for kwargs, err_pat in [
+                    ({"visual_gate_receipt": vg, "speech_gate_receipt": sg}, "srt-asset-receipt"),
+                    ({"srt_asset_receipt": base / "srt.json.result.json", "speech_gate_receipt": sg}, "visual-gate-receipt"),
+                    ({"srt_asset_receipt": base / "srt.json.result.json", "visual_gate_receipt": vg}, "speech-gate-receipt"),
+                    ({"srt_asset_receipt": base / "srt.json.result.json", "visual_gate_receipt": vg, "speech_gate_receipt": bad_sg}, "SRT 哈希"),
+                ]:
+                    with self.assertRaisesRegex(ValueError, err_pat):
+                        web.create_draft(cfg_ok, preflight, base / "vid.json.result.json", "editor@example.test", base / "d-bad.json",
+                                         text_path, base / "v1.json", base / "decision.json", paid_ok, **kwargs)
+                    self.assertFalse((Path(str(paid_ok) + ".claimed.json")).exists())
+                self.assertFalse(any(c[:3] == ["video-translate", "proofreads", "create"] for c in calls))
+
+                # Full valid single-cue create-draft succeeds
+                draft = web.create_draft(
+                    cfg_ok, preflight, base / "vid.json.result.json", "editor@example.test", base / "draft-ok.json",
+                    text_path, base / "v1.json", base / "decision.json", paid_ok,
+                    srt_asset_receipt=base / "srt.json.result.json",
+                    visual_gate_receipt=vg, speech_gate_receipt=sg,
+                )
+                self.assertTrue(draft["initial_srt_attached"])
+                self.assertEqual(draft["initial_srt_asset_id"], "srt-single-1")
+                self.assertTrue(draft["visual_gate_verified"])
+                self.assertTrue(draft["speech_gate_verified"])
+
+                # download_srt readback verification: exact match passes; multi-cue or timing mismatch stops
+                with patch.object(web, "remote_srt_bytes", return_value=single_srt.read_bytes()):
+                    dl = web.download_srt("proof-single-1", "editor@example.test", base / "rb-ok.srt",
+                                          approved_srt=single_srt, expect_single_cue=True)
+                    self.assertTrue(dl["verified_against_approved_srt"])
+                    self.assertEqual(dl["remote_cue_count"], 1)
+                with patch.object(web, "remote_srt_bytes", return_value=two_cue_srt.read_bytes()):
+                    with self.assertRaisesRegex(ValueError, "而非单段"):
+                        web.download_srt("proof-single-1", "editor@example.test", base / "rb-two.srt",
+                                         approved_srt=single_srt, expect_single_cue=True)
+                with patch.object(web, "remote_srt_bytes", return_value=alt_timing_srt.read_bytes()):
+                    with self.assertRaisesRegex(ValueError, "时间窗"):
+                        web.download_srt("proof-single-1", "editor@example.test", base / "rb-time.srt",
+                                         approved_srt=single_srt, expect_single_cue=True)
+
+                # update_target_srt blocks BEFORE writing intent or calling PUT when remote cue count mismatches or fetch fails
+                calls_before_update = len(calls)
+                with patch.object(web, "remote_srt_bytes", return_value=two_cue_srt.read_bytes()):
+                    with self.assertRaisesRegex(ValueError, "不支持增删或合并段数"):
+                        web.update_target_srt("proof-single-1", "editor@example.test", single_srt,
+                                              base / "srt.json.result.json", base / "upd-mismatch.json",
+                                              base / "v1.json", base / "decision.json")
+                self.assertFalse((base / "upd-mismatch.json").exists())
+                with patch.object(web, "remote_srt_bytes", side_effect=RuntimeError("network error")):
+                    with self.assertRaisesRegex(ValueError, "读取或解析远端草稿 SRT 失败"):
+                        web.update_target_srt("proof-single-1", "editor@example.test", single_srt,
+                                              base / "srt.json.result.json", base / "upd-net.json",
+                                              base / "v1.json", base / "decision.json")
+                self.assertFalse((base / "upd-net.json").exists())
+                self.assertFalse(any(c[:4] == ["video-translate", "proofreads", "srt", "update"] for c in calls[calls_before_update:]))
+
 
 if __name__ == "__main__": unittest.main()
